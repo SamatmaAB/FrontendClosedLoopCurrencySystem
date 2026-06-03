@@ -1,0 +1,119 @@
+erDiagram
+    USERS {
+        uuid id PK
+        string usn "UNIQUE, Nullable"
+        string name
+        string email "UNIQUE"
+        string password_hash
+        enum role "'STUDENT', 'VENDOR', 'ADMIN'"
+        int reputation_score
+        enum status "'ACTIVE', 'INACTIVE', 'SUSPENDED', 'ALUMNI'"
+        datetime created_at
+        datetime updated_at
+    }
+
+    WALLETS {
+        uuid id PK
+        uuid user_id FK "Nullable"
+        string vpa "UNIQUE"
+        enum wallet_type "'PERSONAL', 'VENDOR', 'EVENT_POOL', 'SYSTEM'"
+        int available_balance "CHECK >= 0"
+        enum status "'ACTIVE', 'FROZEN', 'CLOSED'"
+        datetime created_at
+        datetime updated_at
+    }
+
+    LEDGER_TRANSACTIONS {
+        uuid id PK
+        string transaction_code "UNIQUE"
+        string idempotency_key "UNIQUE"
+        uuid from_wallet_id FK "Nullable (for MINT)"
+        uuid to_wallet_id FK
+        int amount "CHECK > 0"
+        enum transaction_type "'PAYMENT', 'REWARD', 'REFUND', 'MINT'"
+        enum status "'PENDING', 'COMPLETED', 'FAILED', 'REVERTED'"
+        enum reference_type "'EVENT', 'CONTRIBUTION', 'SYSTEM', 'NONE'"
+        uuid reference_id
+        string description
+        uuid created_by FK
+        datetime created_at
+    }
+
+    EVENTS {
+        uuid id PK
+        string title
+        string description
+        uuid wallet_id FK
+        string venue
+        datetime start_time
+        datetime end_time
+        enum status "'UPCOMING', 'ONGOING', 'COMPLETED', 'CANCELLED'"
+        uuid created_by FK
+        datetime created_at
+        datetime updated_at
+    }
+
+    EVENT_PARTICIPATION {
+        uuid id PK
+        uuid event_id FK
+        uuid user_id FK
+        enum attendance_status "'REGISTERED', 'ATTENDED', 'ABSENT'"
+        enum reward_status "'NOT_APPLICABLE', 'PENDING', 'PAID', 'FORFEITED'"
+        int reward_amount "Nullable"
+        uuid reward_transaction_id FK
+        datetime checked_in_at
+    }
+
+    CONTRIBUTIONS {
+        uuid id PK
+        uuid user_id FK
+        string contribution_type
+        string title
+        string description
+        string submission_url
+        float effort_score
+        float validator_score
+        float final_score
+        int reward_amount
+        uuid reward_transaction_id FK
+        enum status "'PENDING_REVIEW', 'APPROVED', 'REJECTED'"
+        datetime created_at
+        datetime updated_at
+    }
+
+    CONTRIBUTION_REVIEWS {
+        uuid id PK
+        uuid contribution_id FK
+        uuid reviewer_id FK
+        float review_score
+        string comments
+        datetime created_at
+    }
+
+    REPUTATION_HISTORY {
+        uuid id PK
+        uuid user_id FK
+        int delta
+        string reason
+        enum reference_type "'EVENT', 'CONTRIBUTION', 'SYSTEM'"
+        uuid reference_id
+        datetime created_at
+    }
+
+    %% Relationships
+    USERS ||--o{ WALLETS : owns
+    WALLETS ||--o{ LEDGER_TRANSACTIONS : sends
+    WALLETS ||--o{ LEDGER_TRANSACTIONS : receives
+    USERS ||--o{ LEDGER_TRANSACTIONS : creates
+
+    USERS ||--o{ EVENTS : creates
+    WALLETS ||--o| EVENTS : funds
+
+    USERS ||--o{ EVENT_PARTICIPATION : attends
+    EVENTS ||--o{ EVENT_PARTICIPATION : has
+
+    USERS ||--o{ CONTRIBUTIONS : submits
+    CONTRIBUTIONS ||--o{ CONTRIBUTION_REVIEWS : receives
+    USERS ||--o{ CONTRIBUTION_REVIEWS : writes
+
+    USERS ||--o{ REPUTATION_HISTORY : gains
