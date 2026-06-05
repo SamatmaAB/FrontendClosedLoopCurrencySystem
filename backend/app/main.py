@@ -1,9 +1,12 @@
 from fastapi import FastAPI
+from app.routes import users, transactions
 
-app = FastAPI()
+app = FastAPI(title="Campus Currency Engine", version="1.0.0")
+
+# Hook up the web routes
+app.include_router(users.router, prefix="/api/v1")
+app.include_router(transactions.router, prefix="/api/v1")
 
 @app.get("/")
-def root():
-    return {
-        "message": "Campus Currency Backend Running"
-    }
+def read_root():
+    return {"status": "healthy", "engine": "Campus Currency API"}
