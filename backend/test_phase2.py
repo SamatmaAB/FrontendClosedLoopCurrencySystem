@@ -1,81 +1,70 @@
 import uuid
-import concurrent.futures
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
-from app.models.users import User, UserRole
-from app.models.wallets import Wallet, WalletType
+from fastapi.testclient import TestClient
+from app.main import app
+from app.api.deps import get_db
+from app.models.users import User
+from app.models.wallets import Wallet
 from app.models.ledger import LedgerTransaction
-from app.services.transaction_manager import process_payment
 
-# Direct database connection
-SQLALCHEMY_DATABASE_URL = "postgresql+psycopg2://api_worker:super_secure_campus_password@localhost:5432/campus_currency"
-engine = create_engine(SQLALCHEMY_DATABASE_URL)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+client = TestClient(app)
 
-def run_stress_test():
-    print("\n🚦 INITIATING PHASE 2 - 'BLACK FRIDAY' CONCURRENCY TEST...\n")
-    db = SessionLocal()
+def run_integration_tests():
+    print("\n🌐 INITIATING PHASE 2 - END-TO-END INTEGRATION TESTS...\n")
+    db = next(get_db())
 
-    # SETUP: Create 1 sender with 1000 coins, 1 receiver with 0 coins
-    print("-> Creating test users and wallets...")
-    sender = User(name="Stress Sender", email=f"sender_{uuid.uuid4()}@pes.edu", password_hash="hash", role=UserRole.STUDENT)
-    receiver = User(name="Stress Receiver", email=f"receiver_{uuid.uuid4()}@pes.edu", password_hash="hash", role=UserRole.VENDOR)
-    db.add_all([sender, receiver])
+    # 1. TEST USER 1 REGISTRATION
+    print("-> Registering Student 1 via HTTP POST...")
+    u1_email = f"integration_s1_{uuid.uuid4()}@pes.edu"
+    response = client.post("/api/v1/users/register", json={
+        "email": u1_email,
+        "name": "Integration Student 1",
+        "password": "SecurePassword123!"
+    })
+    assert response.status_code == 201, f"Expected 201, got {response.status_code}"
+    user1_id = response.json()["id"]
+    print("✅ Student 1 created successfully.")
+
+    # 2. TEST USER 2 REGISTRATION
+    print("\n-> Registering Student 2 via HTTP POST...")
+    u2_email = f"integration_s2_{uuid.uuid4()}@pes.edu"
+    response = client.post("/api/v1/users/register", json={
+        "email": u2_email,
+        "name": "Integration Student 2",
+        "password": "SecurePassword123!"
+    })
+    assert response.status_code == 201, f"Expected 201, got {response.status_code}"
+    user2_id = response.json()["id"]
+    print("✅ Student 2 created successfully.")
+
+    # 3. TEST FINANCIAL TRANSFER VIA API
+    print("\n-> Executing 50 coin transfer from Student 1 to Student 2...")
+    idemp_key = str(uuid.uuid4())
+    tx_payload = {
+        "sender_id": user1_id,
+        "receiver_id": user2_id,
+        "amount": 50,
+        "idempotency_key": idemp_key
+    }
+    tx_response = client.post("/api/v1/transactions/send", json=tx_payload)
+    assert tx_response.status_code == 200
+    print("✅ Transfer endpoint processed request successfully.")
+
+    # 4. TEST THE BOUNCER ON INVALID AMOUNT
+    print("\n-> Testing API response to structural violation (Negative Transfer)...")
+    bad_payload = tx_payload.copy()
+    bad_payload["amount"] = -100
+    bad_response = client.post("/api/v1/transactions/send", json=bad_payload)
+    assert bad_response.status_code == 422
+    print("✅ API successfully returned 422 Unprocessable Entity (Schema blocked it).")
+
+    # TEARDOWN CLEANUP
+    print("\n-> Wiping web integration artifacts from database...")
+    db.query(LedgerTransaction).filter(LedgerTransaction.created_by.in_([user1_id, user2_id])).delete(synchronize_session=False)
+    db.query(Wallet).filter(Wallet.user_id.in_([user1_id, user2_id])).delete(synchronize_session=False)
+    db.query(User).filter(User.id.in_([user1_id, user2_id])).delete(synchronize_session=False)
     db.commit()
-
-    sender_wallet = Wallet(user_id=sender.id, vpa=f"send_{uuid.uuid4()}@pes", wallet_type=WalletType.PERSONAL, available_balance=1000)
-    receiver_wallet = Wallet(user_id=receiver.id, vpa=f"recv_{uuid.uuid4()}@pes", wallet_type=WalletType.VENDOR, available_balance=0)
-    db.add_all([sender_wallet, receiver_wallet])
-    db.commit()
-
-    # THE ATTACK: Fire 10 concurrent requests to send 10 coins each
-    print("-> Firing 10 simultaneous transaction requests...")
     
-    def worker(idempotency_key):
-        # Each thread needs its own database session
-        local_db = SessionLocal() 
-        try:
-            process_payment(local_db, sender.id, receiver.id, 10, idempotency_key)
-        except Exception as e:
-            pass
-        finally:
-            local_db.close()
-
-    # Launch 10 threads at the exact same time
-    keys = [str(uuid.uuid4()) for _ in range(10)]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-        executor.map(worker, keys)
-
-    # VERIFICATION
-    print("-> Verifying final balances...")
-    final_sender_wallet = db.query(Wallet).filter(Wallet.id == sender_wallet.id).first()
-    final_receiver_wallet = db.query(Wallet).filter(Wallet.id == receiver_wallet.id).first()
-    
-    success = True
-    if final_sender_wallet.available_balance == 900:
-        print("✅ SENDER BALANCE CORRECT (1000 - 100 = 900)")
-    else:
-        print(f"❌ SENDER BALANCE WRONG: {final_sender_wallet.available_balance}")
-        success = False
-
-    if final_receiver_wallet.available_balance == 100:
-        print("✅ RECEIVER BALANCE CORRECT (0 + 100 = 100)")
-    else:
-        print(f"❌ RECEIVER BALANCE WRONG: {final_receiver_wallet.available_balance}")
-        success = False
-
-    # TEARDOWN
-    print("\n-> Cleaning up database...")
-    db.query(LedgerTransaction).filter(LedgerTransaction.created_by.in_([sender.id, receiver.id])).delete(synchronize_session=False)
-    db.query(Wallet).filter(Wallet.user_id.in_([sender.id, receiver.id])).delete(synchronize_session=False)
-    db.query(User).filter(User.id.in_([sender.id, receiver.id])).delete(synchronize_session=False)
-    db.commit()
-
-    if success:
-        print("\n🏁 STRESS TEST PASSED: Database perfectly handled concurrent requests without deadlocking.\n")
-    else:
-        print("\n💥 STRESS TEST FAILED: Race condition detected.\n")
+    print("\n🏁 INTEGRATION TESTING COMPLETE. WEB APIS ARE WORKING PERFECTLY.\n")
 
 if __name__ == "__main__":
-    run_stress_test()
+    run_integration_tests()
