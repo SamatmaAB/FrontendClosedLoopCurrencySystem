@@ -2,7 +2,7 @@ import uuid
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.models.wallets import Wallet
-from app.models.ledger import LedgerTransaction, TransactionType
+from app.models.ledger import LedgerTransaction, TransactionType, TransactionStatus
 
 def process_payment(db: Session, sender_id: uuid.UUID, receiver_id: uuid.UUID, amount: int, idempotency_key: str):
     """
@@ -46,7 +46,8 @@ def process_payment(db: Session, sender_id: uuid.UUID, receiver_id: uuid.UUID, a
             to_wallet_id=receiver_wallet.id,
             amount=amount,
             transaction_type=TransactionType.PAYMENT,
-            created_by=sender_id
+            created_by=sender_id,
+            status=TransactionStatus.COMPLETED
         )
         
         db.add(transaction)
