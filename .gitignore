@@ -36,3 +36,7 @@ backend/prisma/dev.db
 # Generated files
 *.g.dart
 *.freezed.dart
+
+# Python Virtual Environment
+venv/
+.venv/
